@@ -1,0 +1,27 @@
+# ATHLETICS ASSOCIATION OF DADRA AND NAGAR HAVELI AND DAMAN AND DIU
+# Backend — Cloudflare Worker + D1 (free tier)
+# API at /api/*, Admin Panel UI at /admin (served from ./public via ASSETS).
+# After `npx wrangler d1 create dadraathleticsdb`, paste the database_id it
+# prints into the [[d1_databases]] block below (replace PASTE_DATABASE_ID_HERE).
+
+# SHORT Worker name — planned live link:
+#   https://dadraathleticsbackend.<your-subdomain>.workers.dev
+# (GitHub repo name stays long: athletics-dadra-nagar-haveli-backend —
+# only the Cloudflare Worker name / live link is short.)
+name = "dadraathleticsbackend"
+compatibility_date = "2025-07-18"
+main = "src/index.js"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "dadraathleticsdb"
+database_id = "PASTE_DATABASE_ID_HERE"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+# Admin login secret — NEVER put a password in this file.
+# Set it with:  npx wrangler secret put ADMIN_PASSWORD
+# (then type your chosen admin password when asked; Cloudflare stores it,
+#  not the repo). Local dev uses .dev.vars instead (see .dev.vars.example).

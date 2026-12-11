@@ -1,0 +1,4 @@
+# Local development only. This file is git-ignored — never commit it.
+# The local-test admin password is admin123. Change it in Admin → Settings
+# after the first login; production uses the ADMIN_PASSWORD Cloudflare secret.
+ADMIN_PASSWORD=admin123
