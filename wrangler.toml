@@ -15,7 +15,7 @@ main = "src/index.js"
 [[d1_databases]]
 binding = "DB"
 database_name = "dadraathleticsdb"
-database_id = "PASTE_DATABASE_ID_HERE"
+database_id = "6f55a9f8-6957-4e80-bd65-89ea8deb7ae4"
 
 [assets]
 directory = "./public"
