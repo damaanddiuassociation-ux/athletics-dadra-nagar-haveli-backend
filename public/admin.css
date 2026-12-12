@@ -48,3 +48,7 @@ th { background: #0b4f9c; color: #fff; }
   .admin-header { flex-wrap: wrap; }
   table { font-size: 12px; }
 }
+
+/* Edit Website section headings */
+#tabContent h3.content-section { margin: 28px 0 8px; color: #0b4f9c; border-bottom: 1px solid #d5dce3; padding-bottom: 4px; }
+#tabContent h3.content-section:first-child { margin-top: 4px; }
