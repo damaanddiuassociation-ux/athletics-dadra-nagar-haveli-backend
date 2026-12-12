@@ -160,7 +160,31 @@ function fieldInput([key, label, type], value) {
     input = (value ? '<img class="thumb" src="' + v + '" alt="">' : '') +
       '<input type="file" accept="image/*" data-photo-for="' + key + '">' +
       '<input name="' + key + '" type="hidden" value="' + v + '">' +
-      '<small>Photo (JPG/PNG, under 1 MB). Leave empty to keep the current photo.</small>';
+      '<small>Photo (JPG/PNG). After choosing, crop it and pick the upload size below — the final photo must be under 1 MB.</small>' +
+      '<div class="photo-tools" data-photo-tools-for="' + key + '" hidden>' +
+        '<div class="ptools-row">' +
+          '<label>Crop shape <select data-crop-ratio>' +
+            '<option value="1">Square 1:1</option>' +
+            '<option value="1.7778">Wide 16:9</option>' +
+            '<option value="1.3333">4:3</option>' +
+            '<option value="0">Original shape</option>' +
+          '</select></label>' +
+          '<label>Upload size <select data-size-kb>' +
+            '<option value="0">Auto (up to 1 MB)</option>' +
+            '<option value="100">100 KB</option>' +
+            '<option value="200">200 KB</option>' +
+            '<option value="500">500 KB</option>' +
+            '<option value="1000">1 MB (max)</option>' +
+          '</select></label>' +
+        '</div>' +
+        '<canvas class="pcrop-canvas" width="520" height="340"></canvas>' +
+        '<p class="ptools-info" data-info>Drag the box to move it, drag a corner to resize.</p>' +
+        '<div class="ptools-actions">' +
+          '<button type="button" class="btn blue small" data-apply-crop>Crop &amp; Use This Photo</button>' +
+          '<button type="button" class="btn grey small" data-use-original>Use Original (No Crop)</button>' +
+        '</div>' +
+        '<p class="ptools-final" data-final hidden></p>' +
+      '</div>';
   } else if (type === 'pdf') {
     input = (value ? '<p><a href="' + v + '" target="_blank" rel="noopener">Current PDF</a></p>' : '') +
       '<input type="file" accept="application/pdf" data-pdf-for="' + key + '">' +
@@ -170,14 +194,263 @@ function fieldInput([key, label, type], value) {
   return '<label>' + label + '</label>' + input;
 }
 
-function bindUploads(form) {
+/* ------------------------------------------------- photo crop + compress */
+/* Hand-rolled canvas cropper: no external library. After a photo is chosen,
+   the admin drags a crop box on a preview canvas, picks a crop shape and a
+   target upload size, and the cropped + compressed JPEG is what gets saved.
+   Original files up to 10 MB are accepted — compression shrinks them. */
+const CROP_MAX_EDGE = 1600;       // longest side of the cropped output photo
+const CROP_MIN_EDGE = 240;        // smallest we shrink to while chasing a size target
+const BACKEND_MAX_BYTES = 950000; // stay safely under the ~1.4 MB data-URL limit
+const CROP_MAX_FILE = 10000000;   // 10 MB original file
+
+function dataUrlBytes(dataUrl) {
+  const i = dataUrl.indexOf(',');
+  return Math.floor((dataUrl.length - i - 1) * 3 / 4);
+}
+function fmtKB(bytes) {
+  return bytes >= 102400 ? (bytes / 1048576).toFixed(2) + ' MB' : Math.round(bytes / 1024) + ' KB';
+}
+
+// Draw the image + dark overlay + crop box + corner handles on the preview canvas.
+function drawCropPreview(st) {
+  const ctx = st.canvas.getContext('2d');
+  if (!ctx) return;
+  const W = st.canvas.width, H = st.canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = '#222';
+  ctx.fillRect(0, 0, W, H);
+  ctx.drawImage(st.img, st.view.x, st.view.y, st.view.w, st.view.h);
+  const b = st.box;
+  ctx.fillStyle = 'rgba(0,0,0,0.55)';
+  ctx.fillRect(st.view.x, st.view.y, st.view.w, b.y - st.view.y);
+  ctx.fillRect(st.view.x, b.y + b.h, st.view.w, st.view.y + st.view.h - (b.y + b.h));
+  ctx.fillRect(st.view.x, b.y, b.x - st.view.x, b.h);
+  ctx.fillRect(b.x + b.w, b.y, st.view.x + st.view.w - (b.x + b.w), b.h);
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(b.x, b.y, b.w, b.h);
+  ctx.fillStyle = '#fff';
+  ctx.strokeStyle = '#0b4f9c';
+  [[b.x, b.y], [b.x + b.w, b.y], [b.x, b.y + b.h], [b.x + b.w, b.y + b.h]].forEach(([x, y]) => {
+    ctx.fillRect(x - 6, y - 6, 12, 12);
+    ctx.strokeRect(x - 6, y - 6, 12, 12);
+  });
+}
+
+function cropRatio(st) {
+  return st.ratio > 0 ? st.ratio : st.img.naturalWidth / st.img.naturalHeight;
+}
+
+// Largest centred box of the current ratio that fits inside the image view.
+function defaultCropBox(st) {
+  const v = st.view, r = cropRatio(st);
+  let w = v.w - 16, h = w / r;
+  if (h > v.h - 16) { h = v.h - 16; w = h * r; }
+  return { x: v.x + (v.w - w) / 2, y: v.y + (v.h - h) / 2, w, h };
+}
+
+function clampBox(st, b) {
+  const v = st.view;
+  b.w = Math.max(40, Math.min(b.w, v.w));
+  b.h = Math.max(40, Math.min(b.h, v.h));
+  b.x = Math.max(v.x, Math.min(b.x, v.x + v.w - b.w));
+  b.y = Math.max(v.y, Math.min(b.y, v.y + v.h - b.h));
+  return b;
+}
+
+function canvasPos(st, e) {
+  const r = st.canvas.getBoundingClientRect();
+  return {
+    x: (e.clientX - r.left) * (st.canvas.width / r.width),
+    y: (e.clientY - r.top) * (st.canvas.height / r.height)
+  };
+}
+
+function cropHandleAt(st, p) {
+  const b = st.box;
+  const pts = { nw: [b.x, b.y], ne: [b.x + b.w, b.y], sw: [b.x, b.y + b.h], se: [b.x + b.w, b.y + b.h] };
+  for (const [h, [x, y]] of Object.entries(pts)) {
+    if (Math.abs(p.x - x) <= 12 && Math.abs(p.y - y) <= 12) return h;
+  }
+  return null;
+}
+
+function bindCropCanvas(st) {
+  const cv = st.canvas;
+  cv.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    cv.setPointerCapture(e.pointerId);
+    const p = canvasPos(st, e);
+    const handle = cropHandleAt(st, p);
+    if (handle) st.drag = { mode: 'resize', handle, start: p, box0: { ...st.box } };
+    else if (p.x >= st.box.x && p.x <= st.box.x + st.box.w && p.y >= st.box.y && p.y <= st.box.y + st.box.h) {
+      st.drag = { mode: 'move', start: p, box0: { ...st.box } };
+    } else {
+      // Start a fresh box centred where the user tapped.
+      const r = cropRatio(st), v = st.view;
+      let w = Math.min(160, v.w - 16), h = w / r;
+      if (h > v.h - 16) { h = v.h - 16; w = h * r; }
+      st.box = clampBox(st, { x: p.x - w / 2, y: p.y - h / 2, w, h });
+      st.drag = { mode: 'move', start: p, box0: { ...st.box } };
+      drawCropPreview(st);
+    }
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (!st.drag) return;
+    const p = canvasPos(st, e);
+    const dx = p.x - st.drag.start.x, dy = p.y - st.drag.start.y;
+    const v = st.view, r = cropRatio(st), b0 = st.drag.box0;
+    if (st.drag.mode === 'move') {
+      st.box = clampBox(st, { x: b0.x + dx, y: b0.y + dy, w: b0.w, h: b0.h });
+    } else {
+      // Resize from the dragged corner, keeping the crop ratio.
+      let w = b0.w, h = b0.h, x = b0.x, y = b0.y;
+      const hd = st.drag.handle;
+      if (hd.includes('e')) w = b0.w + dx;
+      if (hd.includes('s')) h = b0.h + dy;
+      if (hd.includes('w')) w = b0.w - dx;
+      if (hd.includes('n')) h = b0.h - dy;
+      // Keep the ratio: drive from whichever side moved more.
+      if (Math.abs(w - b0.w) >= Math.abs(h - b0.h) * r) h = w / r; else w = h * r;
+      w = Math.max(40, w); h = w / r;
+      if (hd.includes('w')) x = b0.x + b0.w - w;
+      if (hd.includes('n')) y = b0.y + b0.h - h;
+      // Clamp inside the image view.
+      if (x < v.x) { w -= v.x - x; x = v.x; h = w / r; }
+      if (y < v.y) { h -= v.y - y; y = v.y; w = h * r; }
+      if (x + w > v.x + v.w) { w = v.x + v.w - x; h = w / r; }
+      if (y + h > v.y + v.h) { h = v.y + v.h - y; w = h * r; }
+      st.box = clampBox(st, { x, y, w, h });
+    }
+    drawCropPreview(st);
+  });
+  const endDrag = () => { st.drag = null; };
+  cv.addEventListener('pointerup', endDrag);
+  cv.addEventListener('pointercancel', endDrag);
+}
+
+// Crop the chosen box out of the original image, then compress (JPEG quality
+// steps, then shrinking) until it fits the target size. Returns
+// { dataUrl, bytes, w, h, hitTarget }.
+function cropAndCompress(st, targetKB) {
+  const target = targetKB > 0 ? targetKB * 1024 : BACKEND_MAX_BYTES;
+  const scale = st.img.naturalWidth / st.view.w;
+  const sx = Math.max(0, (st.box.x - st.view.x) * scale);
+  const sy = Math.max(0, (st.box.y - st.view.y) * scale);
+  const sw = Math.min(st.img.naturalWidth - sx, st.box.w * scale);
+  const sh = Math.min(st.img.naturalHeight - sy, st.box.h * scale);
+  // Full-size cropped canvas (longest edge capped at CROP_MAX_EDGE).
+  const k = Math.min(1, CROP_MAX_EDGE / Math.max(sw, sh));
+  let cw = Math.max(1, Math.round(sw * k)), ch = Math.max(1, Math.round(sh * k));
+  const full = document.createElement('canvas');
+  full.width = cw; full.height = ch;
+  full.getContext('2d').drawImage(st.img, sx, sy, sw, sh, 0, 0, cw, ch);
+  const qualities = [0.92, 0.85, 0.78, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2];
+  let cur = full, out = null;
+  for (;;) {
+    for (const q of qualities) {
+      const url = cur.toDataURL('image/jpeg', q);
+      const bytes = dataUrlBytes(url);
+      if (bytes <= target || q === qualities[qualities.length - 1]) {
+        out = { dataUrl: url, bytes, w: cur.width, h: cur.height, hitTarget: bytes <= target };
+        if (bytes <= target) return out;
+      }
+    }
+    // Still too big: shrink by 20% and try again.
+    if (Math.max(cur.width, cur.height) <= CROP_MIN_EDGE) return out;
+    const nw = Math.max(1, Math.round(cur.width * 0.8)), nh = Math.max(1, Math.round(cur.height * 0.8));
+    const smaller = document.createElement('canvas');
+    smaller.width = nw; smaller.height = nh;
+    smaller.getContext('2d').drawImage(cur, 0, 0, nw, nh);
+    cur = smaller;
+  }
+}
+
+function setupPhotoCrop(toolsEl, img, hiddenInput, form, defaultRatio) {
+  const canvas = toolsEl.querySelector('.pcrop-canvas');
+  const ratioSel = toolsEl.querySelector('[data-crop-ratio]');
+  const sizeSel = toolsEl.querySelector('[data-size-kb]');
+  const infoEl = toolsEl.querySelector('[data-info]');
+  const finalEl = toolsEl.querySelector('[data-final]');
+  ratioSel.value = String(defaultRatio);
+  const scale = Math.min(canvas.width / img.naturalWidth, canvas.height / img.naturalHeight);
+  const st = {
+    img, toolsEl, hiddenInput, form, canvas,
+    originalDataUrl: hiddenInput.value, // keep the untouched original to restore
+    ratio: parseFloat(ratioSel.value) || 0,
+    view: {
+      w: img.naturalWidth * scale, h: img.naturalHeight * scale,
+      x: (canvas.width - img.naturalWidth * scale) / 2,
+      y: (canvas.height - img.naturalHeight * scale) / 2
+    },
+    box: null, drag: null
+  };
+  st.box = defaultCropBox(st);
+  drawCropPreview(st);
+  bindCropCanvas(st);
+  ratioSel.addEventListener('change', () => {
+    st.ratio = parseFloat(ratioSel.value) || 0;
+    const c = { x: st.box.x + st.box.w / 2, y: st.box.y + st.box.h / 2 };
+    let w = st.box.w, h = w / cropRatio(st);
+    if (h > st.view.h - 16) { h = st.view.h - 16; w = h * cropRatio(st); }
+    st.box = clampBox(st, { x: c.x - w / 2, y: c.y - h / 2, w, h });
+    drawCropPreview(st);
+  });
+  infoEl.textContent = 'Original: ' + fmtKB(dataUrlBytes(hiddenInput.value)) + ' • ' +
+    img.naturalWidth + ' × ' + img.naturalHeight + ' px. Drag the box to move it, drag a corner to resize.';
+  finalEl.hidden = true;
+  toolsEl.querySelector('[data-apply-crop]').addEventListener('click', () => {
+    const res = cropAndCompress(st, parseInt(sizeSel.value, 10) || 0);
+    hiddenInput.value = res.dataUrl;
+    let thumb = form.querySelector('img.thumb');
+    if (thumb) thumb.src = res.dataUrl;
+    else {
+      thumb = document.createElement('img');
+      thumb.className = 'thumb'; thumb.src = res.dataUrl; thumb.alt = '';
+      const fileInp = form.querySelector('[data-photo-for]');
+      if (fileInp) fileInp.parentElement.insertBefore(thumb, fileInp);
+    }
+    finalEl.hidden = false;
+    finalEl.classList.toggle('warn', !res.hitTarget);
+    finalEl.textContent = 'Final: ~' + fmtKB(res.bytes) + ' • ' + res.w + ' × ' + res.h + ' px' +
+      (res.hitTarget ? ' — ready to save.' : ' — smallest possible, the chosen size could not be reached.');
+  });
+  toolsEl.querySelector('[data-use-original]').addEventListener('click', () => {
+    hiddenInput.value = st.originalDataUrl;
+    const thumb = form.querySelector('img.thumb');
+    if (thumb) thumb.src = st.originalDataUrl;
+    const bytes = dataUrlBytes(st.originalDataUrl);
+    finalEl.hidden = false;
+    finalEl.classList.toggle('warn', bytes > BACKEND_MAX_BYTES);
+    finalEl.textContent = bytes > BACKEND_MAX_BYTES
+      ? 'Original is ~' + fmtKB(bytes) + ' — over 1 MB, it may fail to save. Please crop it or pick a smaller size.'
+      : 'Using original photo: ~' + fmtKB(bytes) + ' • ' + img.naturalWidth + ' × ' + img.naturalHeight + ' px — ready to save.';
+  });
+}
+
+function bindUploads(form, table) {
   form.querySelectorAll('[data-photo-for]').forEach((inp) => {
     inp.addEventListener('change', () => {
       const f = inp.files[0];
       if (!f) return;
-      if (f.size > 1000000) { alert('Photo is too large — use one under 1 MB.'); inp.value = ''; return; }
+      if (f.size > CROP_MAX_FILE) { alert('Photo is too large — use one under 10 MB.'); inp.value = ''; return; }
+      const hiddenInput = form.querySelector('[name="' + inp.dataset.photoFor + '"]');
+      const toolsEl = form.querySelector('[data-photo-tools-for="' + inp.dataset.photoFor + '"]');
       const r = new FileReader();
-      r.onload = () => { form.querySelector('[name="' + inp.dataset.photoFor + '"]').value = r.result; };
+      r.onload = () => {
+        hiddenInput.value = r.result; // keep the original until the user crops
+        const img = new Image();
+        img.onload = () => {
+          if (!toolsEl) return;
+          toolsEl.hidden = false;
+          // Committee / athlete photos are square 1:1; gallery / hero start wide.
+          const defRatio = (table === 'committee_members' || table === 'athletes') ? '1' : '1.7778';
+          setupPhotoCrop(toolsEl, img, hiddenInput, form, defRatio);
+        };
+        img.onerror = () => alert('That file could not be opened as a photo.');
+        img.src = r.result;
+      };
       r.readAsDataURL(f);
     });
   });
@@ -288,7 +561,7 @@ function openEditor(table, row) {
     '<button class="btn" type="submit">Save</button> ' +
     '<button class="btn grey" type="button" id="cancelEdit">Cancel</button></form></div>';
   const form = $('#rowForm');
-  bindUploads(form);
+  bindUploads(form, table);
   $('#cancelEdit').addEventListener('click', () => { ed.innerHTML = ''; });
   form.addEventListener('submit', async (e) => {
     e.preventDefault();

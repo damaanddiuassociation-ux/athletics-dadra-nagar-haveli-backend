@@ -52,3 +52,15 @@ th { background: #0b4f9c; color: #fff; }
 /* Edit Website section headings */
 #tabContent h3.content-section { margin: 28px 0 8px; color: #0b4f9c; border-bottom: 1px solid #d5dce3; padding-bottom: 4px; }
 #tabContent h3.content-section:first-child { margin-top: 4px; }
+
+/* Photo crop + upload-size tools */
+.photo-tools { background: #fdf6e3; border: 1px solid #e5d9b8; border-radius: 8px; padding: 12px; margin-top: 10px; }
+.photo-tools .ptools-row { display: flex; flex-wrap: wrap; gap: 12px; }
+.photo-tools .ptools-row label { margin: 0; font-weight: bold; font-size: 13px; }
+.photo-tools .ptools-row select { width: auto; padding: 6px 8px; font-size: 14px; margin-left: 4px; }
+.pcrop-canvas { display: block; width: 100%; max-width: 520px; height: auto; margin-top: 10px; border: 1px solid #bbb; border-radius: 6px; background: #222; touch-action: none; cursor: crosshair; }
+.ptools-info { font-size: 13px; color: #555; margin: 8px 0 0; }
+.ptools-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.ptools-actions .btn { margin-top: 0; }
+.ptools-final { font-weight: bold; color: #1e7d32; margin: 10px 0 0; font-size: 14px; }
+.ptools-final.warn { color: #c62828; }
