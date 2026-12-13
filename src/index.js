@@ -106,7 +106,11 @@ async function handleApi(request, env) {
     if (method === 'GET' && parts[0] === 'content' && parts.length === 1) {
       const contentRows = await env.DB.prepare('SELECT key, value FROM site_content').all();
       const settings = {};
-      for (const r of contentRows.results || []) settings[r.key] = r.value;
+      for (const r of contentRows.results || []) {
+        // Never leak secrets through the public content API.
+        if (r.key === 'admin_password_hash' || r.key === 'notify_token') continue;
+        settings[r.key] = r.value;
+      }
       const out = { ok: true, settings };
       const tableKey = {
         hero_slides: 'slides', committee_members: 'committee',
@@ -153,11 +157,21 @@ async function handleApi(request, env) {
       for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
       return diff === 0;
     }
+    // Self-heal: create the notified column on first use (live D1 predates
+    // migration 0003). If it already exists this errors and is ignored.
+    async function ensureNotifiedColumn() {
+      try {
+        await env.DB.prepare(
+          'ALTER TABLE contact_messages ADD COLUMN notified INTEGER NOT NULL DEFAULT 0'
+        ).run();
+      } catch (e) { /* column already exists */ }
+    }
     if (method === 'GET' && parts[0] === 'notify-feed' && parts.length === 1) {
       const configured = await getNotifyToken();
       if (!configured) return json({ ok: false, error: 'notify token not configured' }, 503);
       const token = url.searchParams.get('token') || '';
       if (!tokensEqual(token, configured)) return json({ ok: false, error: 'Invalid notify token.' }, 401);
+      await ensureNotifiedColumn();
       const rows = await env.DB.prepare(
         'SELECT id, name, phone, email, message, created_at FROM contact_messages WHERE notified = 0 OR notified IS NULL ORDER BY id ASC LIMIT 50'
       ).all();
@@ -170,6 +184,7 @@ async function handleApi(request, env) {
       if (!tokensEqual(String(b.token || ''), configured)) return json({ ok: false, error: 'Invalid notify token.' }, 401);
       const ids = Array.isArray(b.ids) ? b.ids.map((x) => Number(x)).filter((x) => Number.isInteger(x) && x > 0) : [];
       if (!ids.length) return json({ ok: false, error: 'No message ids given.' }, 400);
+      await ensureNotifiedColumn();
       const placeholders = ids.map(() => '?').join(', ');
       const r = await env.DB.prepare(
         `UPDATE contact_messages SET notified = 1 WHERE id IN (${placeholders})`
@@ -262,7 +277,7 @@ async function handleApi(request, env) {
         const b = await readJson(request);
         if (!b.content || typeof b.content !== 'object') return json({ ok: false, error: 'No content sent.' }, 400);
         const allowed = ['association_name', 'affiliation_line', 'about_en', 'about_hi', 'about_us_en', 'about_us_hi', 'activities_en', 'activities_hi', 'association_en', 'association_hi', 'president_message_en', 'president_message_hi', 'president_name', 'address', 'phone', 'email', 'office_hours', 'facebook_url', 'instagram_url', 'twitter_url', 'youtube_url',
-          'nav_home_en', 'nav_home_hi', 'nav_about_en', 'nav_about_hi', 'nav_about_us_en', 'nav_about_us_hi', 'nav_about_assoc_en', 'nav_about_assoc_hi', 'nav_association_en', 'nav_association_hi', 'nav_districts_en', 'nav_districts_hi', 'nav_committee_en', 'nav_committee_hi', 'nav_president_en', 'nav_president_hi', 'nav_elections_en', 'nav_elections_hi', 'nav_documents_en', 'nav_documents_hi', 'nav_circulars_en', 'nav_circulars_hi', 'nav_activities_en', 'nav_activities_hi', 'nav_events_en', 'nav_events_hi', 'nav_events_upcoming_en', 'nav_events_upcoming_hi', 'nav_events_state_en', 'nav_events_state_hi', 'nav_events_national_en', 'nav_events_national_hi', 'nav_results_en', 'nav_results_hi', 'nav_athletes_en', 'nav_athletes_hi', 'nav_gallery_en', 'nav_gallery_hi', 'nav_gallery_event_en', 'nav_gallery_event_hi', 'nav_gallery_media_en', 'nav_gallery_media_hi', 'nav_news_en', 'nav_news_hi', 'nav_contact_en', 'nav_contact_hi', 'heading_who_we_are_en', 'heading_who_we_are_hi', 'heading_what_we_do_en', 'heading_what_we_do_hi', 'heading_latest_news_en', 'heading_latest_news_hi', 'heading_social_media_en', 'heading_social_media_hi', 'heading_get_in_touch_en', 'heading_get_in_touch_hi', 'heading_about_us_en', 'heading_about_us_hi', 'heading_our_committee_en', 'heading_our_committee_hi', 'heading_association_en', 'heading_association_hi', 'heading_districts_en', 'heading_districts_hi', 'heading_committee_en', 'heading_committee_hi', 'heading_president_en', 'heading_president_hi', 'heading_elections_en', 'heading_elections_hi', 'heading_documents_en', 'heading_documents_hi', 'heading_circulars_en', 'heading_circulars_hi', 'heading_activities_en', 'heading_activities_hi', 'heading_events_en', 'heading_events_hi', 'heading_results_en', 'heading_results_hi', 'heading_athletes_en', 'heading_athletes_hi', 'heading_gallery_en', 'heading_gallery_hi', 'heading_news_en', 'heading_news_hi', 'heading_contact_en', 'heading_contact_hi', 'btn_read_more_en', 'btn_read_more_hi', 'btn_submit_en', 'btn_submit_hi', 'btn_download_pdf_en', 'btn_download_pdf_hi', 'label_your_name_en', 'label_your_name_hi', 'label_phone_en', 'label_phone_hi', 'label_email_en', 'label_email_hi', 'label_your_message_en', 'label_your_message_hi', 'label_address_en', 'label_address_hi', 'label_timing_en', 'label_timing_hi', 'menu_label_en', 'menu_label_hi', 'footer_quick_links_en', 'footer_quick_links_hi', 'empty_committee_en', 'empty_committee_hi', 'empty_news_en', 'empty_news_hi', 'empty_social_en', 'empty_social_hi', 'empty_committee_note_en', 'empty_committee_note_hi', 'empty_documents_en', 'empty_documents_hi', 'empty_circulars_en', 'empty_circulars_hi', 'empty_events_en', 'empty_events_hi', 'empty_results_en', 'empty_results_hi', 'empty_athletes_en', 'empty_athletes_hi', 'empty_gallery_en', 'empty_gallery_hi', 'form_offline_en', 'form_offline_hi', 'form_success_en', 'form_success_hi', 'form_error_en', 'form_error_hi', 'form_send_fail_en', 'form_send_fail_hi', 'admin_panel_needed_en', 'admin_panel_needed_hi', 'president_tag', 'site_description'];
+          'nav_home_en', 'nav_home_hi', 'nav_about_en', 'nav_about_hi', 'nav_about_us_en', 'nav_about_us_hi', 'nav_about_assoc_en', 'nav_about_assoc_hi', 'nav_association_en', 'nav_association_hi', 'nav_districts_en', 'nav_districts_hi', 'nav_committee_en', 'nav_committee_hi', 'nav_president_en', 'nav_president_hi', 'nav_elections_en', 'nav_elections_hi', 'nav_documents_en', 'nav_documents_hi', 'nav_circulars_en', 'nav_circulars_hi', 'nav_activities_en', 'nav_activities_hi', 'nav_events_en', 'nav_events_hi', 'nav_events_upcoming_en', 'nav_events_upcoming_hi', 'nav_events_state_en', 'nav_events_state_hi', 'nav_events_national_en', 'nav_events_national_hi', 'nav_results_en', 'nav_results_hi', 'nav_athletes_en', 'nav_athletes_hi', 'nav_gallery_en', 'nav_gallery_hi', 'nav_gallery_event_en', 'nav_gallery_event_hi', 'nav_gallery_media_en', 'nav_gallery_media_hi', 'nav_news_en', 'nav_news_hi', 'nav_contact_en', 'nav_contact_hi', 'heading_who_we_are_en', 'heading_who_we_are_hi', 'heading_what_we_do_en', 'heading_what_we_do_hi', 'heading_latest_news_en', 'heading_latest_news_hi', 'heading_social_media_en', 'heading_social_media_hi', 'heading_get_in_touch_en', 'heading_get_in_touch_hi', 'heading_about_us_en', 'heading_about_us_hi', 'heading_our_committee_en', 'heading_our_committee_hi', 'heading_association_en', 'heading_association_hi', 'heading_districts_en', 'heading_districts_hi', 'heading_committee_en', 'heading_committee_hi', 'heading_president_en', 'heading_president_hi', 'heading_elections_en', 'heading_elections_hi', 'heading_documents_en', 'heading_documents_hi', 'heading_circulars_en', 'heading_circulars_hi', 'heading_activities_en', 'heading_activities_hi', 'heading_events_en', 'heading_events_hi', 'heading_results_en', 'heading_results_hi', 'heading_athletes_en', 'heading_athletes_hi', 'heading_gallery_en', 'heading_gallery_hi', 'heading_news_en', 'heading_news_hi', 'heading_contact_en', 'heading_contact_hi', 'btn_read_more_en', 'btn_read_more_hi', 'btn_submit_en', 'btn_submit_hi', 'btn_download_pdf_en', 'btn_download_pdf_hi', 'label_your_name_en', 'label_your_name_hi', 'label_phone_en', 'label_phone_hi', 'label_email_en', 'label_email_hi', 'label_your_message_en', 'label_your_message_hi', 'label_address_en', 'label_address_hi', 'label_timing_en', 'label_timing_hi', 'menu_label_en', 'menu_label_hi', 'footer_quick_links_en', 'footer_quick_links_hi', 'empty_committee_en', 'empty_committee_hi', 'empty_news_en', 'empty_news_hi', 'empty_social_en', 'empty_social_hi', 'empty_committee_note_en', 'empty_committee_note_hi', 'empty_documents_en', 'empty_documents_hi', 'empty_circulars_en', 'empty_circulars_hi', 'empty_events_en', 'empty_events_hi', 'empty_results_en', 'empty_results_hi', 'empty_athletes_en', 'empty_athletes_hi', 'empty_gallery_en', 'empty_gallery_hi', 'form_offline_en', 'form_offline_hi', 'form_success_en', 'form_success_hi', 'form_error_en', 'form_error_hi', 'form_send_fail_en', 'form_send_fail_hi', 'admin_panel_needed_en', 'admin_panel_needed_hi', 'president_tag', 'site_description', 'notify_token'];
         for (const [k, v] of Object.entries(b.content)) {
           if (!allowed.includes(k)) continue;
           await env.DB.prepare(
