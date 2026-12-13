@@ -135,5 +135,6 @@ CREATE TABLE IF NOT EXISTS contact_messages (
   phone       TEXT NOT NULL DEFAULT '',
   email       TEXT NOT NULL DEFAULT '',
   message     TEXT NOT NULL DEFAULT '',
-  created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+  created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+  notified    INTEGER NOT NULL DEFAULT 0
 );

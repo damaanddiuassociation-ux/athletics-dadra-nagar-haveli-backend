@@ -135,6 +135,48 @@ async function handleApi(request, env) {
       return json({ ok: true, id: r.meta.last_row_id });
     }
 
+    // ------------------------------------------- notify feed (email polling)
+    // Token-gated feed for the Muse scheduled job that emails new contact
+    // form messages to the Association. The token lives in D1 site_content
+    // under key 'notify_token' (set via the Admin API, never in code).
+    // GET /api/notify-feed?token=TOKEN -> {ok, messages:[...notified=0]}
+    // POST /api/notify-mark {token, ids:[...]} -> {ok, marked}
+    async function getNotifyToken() {
+      const row = await env.DB.prepare(
+        "SELECT value FROM site_content WHERE key = 'notify_token'"
+      ).first();
+      return row ? String(row.value || '') : '';
+    }
+    function tokensEqual(a, b) {
+      if (!a || !b || a.length !== b.length) return false;
+      let diff = 0;
+      for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+      return diff === 0;
+    }
+    if (method === 'GET' && parts[0] === 'notify-feed' && parts.length === 1) {
+      const configured = await getNotifyToken();
+      if (!configured) return json({ ok: false, error: 'notify token not configured' }, 503);
+      const token = url.searchParams.get('token') || '';
+      if (!tokensEqual(token, configured)) return json({ ok: false, error: 'Invalid notify token.' }, 401);
+      const rows = await env.DB.prepare(
+        'SELECT id, name, phone, email, message, created_at FROM contact_messages WHERE notified = 0 OR notified IS NULL ORDER BY id ASC LIMIT 50'
+      ).all();
+      return json({ ok: true, messages: rows.results || [] });
+    }
+    if (method === 'POST' && parts[0] === 'notify-mark' && parts.length === 1) {
+      const b = await readJson(request);
+      const configured = await getNotifyToken();
+      if (!configured) return json({ ok: false, error: 'notify token not configured' }, 503);
+      if (!tokensEqual(String(b.token || ''), configured)) return json({ ok: false, error: 'Invalid notify token.' }, 401);
+      const ids = Array.isArray(b.ids) ? b.ids.map((x) => Number(x)).filter((x) => Number.isInteger(x) && x > 0) : [];
+      if (!ids.length) return json({ ok: false, error: 'No message ids given.' }, 400);
+      const placeholders = ids.map(() => '?').join(', ');
+      const r = await env.DB.prepare(
+        `UPDATE contact_messages SET notified = 1 WHERE id IN (${placeholders})`
+      ).bind(...ids).run();
+      return json({ ok: true, marked: (r.meta && r.meta.changes) || 0 });
+    }
+
     // ----------------------------------------------------------- admin login
     if (method === 'POST' && parts[0] === 'admin' && parts[1] === 'login') {
       const b = await readJson(request);
