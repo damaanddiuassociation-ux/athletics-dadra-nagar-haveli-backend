@@ -117,6 +117,20 @@ async function handleApi(request, env) {
     }
   }
 
+  // Self-heal: the live D1 gallery_items table predates the caption/kind
+  // columns. Add any missing gallery columns; existing ones error and are
+  // ignored.
+  async function ensureGalleryColumns() {
+    const cols = [
+      "ALTER TABLE gallery_items ADD COLUMN caption TEXT NOT NULL DEFAULT ''",
+      "ALTER TABLE gallery_items ADD COLUMN kind TEXT NOT NULL DEFAULT 'event'",
+      "ALTER TABLE gallery_items ADD COLUMN image_url TEXT NOT NULL DEFAULT ''",
+    ];
+    for (const sql of cols) {
+      try { await env.DB.prepare(sql).run(); } catch (e) { /* exists */ }
+    }
+  }
+
   try {
     // ------------------------------------------------------------ public GET
     if (method === 'GET' && parts[0] === 'content' && parts.length === 1) {
@@ -237,6 +251,7 @@ async function handleApi(request, env) {
       if (!tokensEqual(String(b.token || ''), configured)) return json({ ok: false, error: 'Invalid notify token.' }, 401);
       if (!Array.isArray(b.photos)) return json({ ok: false, error: 'photos must be an array.' }, 400);
       if (b.photos.length > 500) return json({ ok: false, error: 'Too many photos (max 500).' }, 400);
+      await ensureGalleryColumns();
       const DRIVE_PREFIX = 'https://drive.google.com/thumbnail?id=';
       const driveUrl = (id) => `${DRIVE_PREFIX}${id}&sz=w1200`;
       const captionOf = (name) => {
