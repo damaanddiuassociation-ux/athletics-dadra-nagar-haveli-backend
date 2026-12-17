@@ -23,18 +23,20 @@
 </div>
 
 <div id="adminView" class="admin-wrap" hidden>
-  <header class="admin-header">
-    <img src="assets/logo.jpg" alt="Association logo" class="admin-logo">
-    <div>
-      <h1>Admin Panel</h1>
-      <p>Athletics Association of Dadra and Nagar Haveli and Daman and Diu</p>
+  <aside class="sidebar">
+    <div class="side-brand">
+      <img src="assets/logo.jpg" alt="Association logo" class="admin-logo">
+      <div>
+        <div class="side-title">Dadra Athletics</div>
+        <div class="side-tag">ADMIN PANEL</div>
+      </div>
     </div>
-    <div class="header-right">
-      <a id="viewSite" href="#" target="_blank" rel="noopener" class="btn small">View Website</a>
-      <button id="logoutBtn" class="btn small grey" type="button">Log Out</button>
+    <nav class="admin-tabs" id="adminTabs"></nav>
+    <div class="side-foot">
+      <a id="viewSite" href="#" target="_blank" rel="noopener" class="side-link">🌐 View Website</a>
+      <button id="logoutBtn" class="side-link" type="button">🚪 Log Out</button>
     </div>
-  </header>
-  <nav class="admin-tabs" id="adminTabs"></nav>
+  </aside>
   <main class="admin-main">
     <p class="error" id="adminError" hidden></p>
     <p class="ok" id="adminOk" hidden></p>

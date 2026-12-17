@@ -11,7 +11,7 @@ let editing = null; // {table, row}
 const TABS = [
   ['dashboard', 'Dashboard'], ['content', 'Edit Website'], ['committee_members', 'Committee'],
   ['events', 'Events'], ['news_items', 'News'], ['results', 'Results'], ['athletes', 'Athletes'],
-  ['gallery_items', 'Gallery Upload'], ['documents', 'Documents'], ['circulars', 'Circulars'],
+  ['gallery_items', 'Gallery'], ['documents', 'Documents'], ['circulars', 'Circulars'],
   ['election_entries', 'Elections'], ['district_associations', 'Districts'],
   ['hero_slides', 'Hero Slides'], ['contact_messages', 'Messages'], ['settings', 'Settings']
 ];
@@ -139,9 +139,10 @@ async function api(path, opts = {}) {
 function showErr(msg) { const e = $('#adminError'); e.hidden = !msg; e.textContent = msg || ''; }
 function showOk(msg) { const e = $('#adminOk'); e.hidden = !msg; e.textContent = msg || ''; if (msg) setTimeout(() => { e.hidden = true; }, 4000); }
 
+const TAB_ICONS = { dashboard: '🏠', content: '✏️', committee_members: '👥', events: '🏃', news_items: '📰', results: '🏆', athletes: '🥇', gallery_items: '🖼️', documents: '📄', circulars: '📢', election_entries: '🗳️', district_associations: '📍', hero_slides: '🎞️', contact_messages: '📩', settings: '⚙️' };
 function renderTabs() {
   $('#adminTabs').innerHTML = TABS.map(([id, label]) =>
-    '<button type="button" data-tab="' + id + '" class="' + (tab === id ? 'on' : '') + '">' + label + '</button>').join('');
+    '<button type="button" data-tab="' + id + '" class="' + (tab === id ? 'on' : '') + '">' + (TAB_ICONS[id] || '•') + ' ' + label + '</button>').join('');
   document.querySelectorAll('#adminTabs button').forEach((b) =>
     b.addEventListener('click', () => { tab = b.dataset.tab; editing = null; renderTabs(); loadTab(); }));
 }
@@ -472,14 +473,40 @@ async function loadTab() {
   try {
     if (tab === 'dashboard') {
       const d = await api('/api/admin/dashboard');
-      const c = d.counts;
+      const c = d.counts || {};
       const label = { committee_members: 'Committee', district_associations: 'Districts', election_entries: 'Elections', documents: 'Documents', circulars: 'Circulars', events: 'Events', results: 'Results', athletes: 'Athletes', news_items: 'News', gallery_items: 'Gallery Photos', contact_messages: 'Messages' };
-      el.innerHTML = '<h2>Dashboard</h2><div class="stat-grid">' +
-        Object.entries(label).map(([k, l]) => '<div class="stat"><b>' + (c[k] || 0) + '</b><span>' + l + '</span></div>').join('') + '</div>' +
-        '<h3>Latest Messages</h3>' + (d.recent_messages.length ? d.recent_messages.map((m) =>
-          '<div class="msg"><b>' + esc(m.name) + '</b> (' + esc(m.phone || '') + ' ' + esc(m.email || '') + ')<br>' + esc(m.message) + '</div>').join('') : '<p>No messages yet.</p>') +
-        '<h3>Upcoming Events</h3>' + (d.upcoming_events.length ? d.upcoming_events.map((e) =>
-          '<div class="msg"><b>' + esc(e.title) + '</b> — ' + esc(e.event_date || '') + '</div>').join('') : '<p>No upcoming events yet. Add one from the Events tab.</p>');
+      const stats = [
+        ['committee_members', 'Committee Members', '👥'], ['district_associations', 'Districts', '📍'],
+        ['events', 'Events', '🏃'], ['news_items', 'News', '📰'],
+        ['athletes', 'Athletes', '🥇'], ['contact_messages', 'Messages', '📩']
+      ];
+      const bars = Object.entries(label).map(([k, l]) => [l, c[k] || 0]).sort((a, b) => b[1] - a[1]).slice(0, 8);
+      const barMax = Math.max(1, ...bars.map((b) => b[1]));
+      const totalEvents = c.events || 0;
+      const upcoming = (d.upcoming_events || []).length;
+      const otherEvents = Math.max(0, totalEvents - upcoming);
+      const pct = totalEvents ? Math.round(upcoming / totalEvents * 100) : 0;
+      const donutBg = totalEvents
+        ? 'conic-gradient(#0d9488 0 ' + pct + '%, #dbe4ef ' + pct + '% 100%)'
+        : 'conic-gradient(#dbe4ef 0 100%)';
+      el.innerHTML = '<h1 class="welcome">Welcome back, Admin 👋</h1>' +
+        '<p class="welcome-sub">Athletics Association of Dadra and Nagar Haveli and Daman and Diu — website ki poori jaankari ek nazar me.</p>' +
+        '<div class="stat-grid">' + stats.map(([k, l, icon]) =>
+          '<div class="stat"><span class="stat-icon">' + icon + '</span><b>' + (c[k] || 0) + '</b><span>' + l + '</span></div>').join('') + '</div>' +
+        '<div class="chart-grid">' +
+          '<div class="dash-card"><h3>Content by Section</h3><p>Sabse zyada items wale top 8 sections</p>' +
+            bars.map(([l, n]) => '<div class="bar-row"><span>' + l + '</span><div class="bar-track"><div class="bar-fill" style="width:' + Math.round(n / barMax * 100) + '%"></div></div><b>' + n + '</b></div>').join('') + '</div>' +
+          '<div class="dash-card"><h3>Events</h3><p>Upcoming events vs baaki events</p><div class="donut-wrap">' +
+            '<div class="donut" style="background:' + donutBg + '"><div class="donut-inner"><b>' + totalEvents + '</b><span>Total events</span></div></div>' +
+            '<div class="legend"><span class="dot" style="background:#0d9488"></span>Upcoming: <b>' + upcoming + '</b><br>' +
+            '<span class="dot" style="background:#dbe4ef"></span>Baaki events: <b>' + otherEvents + '</b></div></div></div>' +
+        '</div>' +
+        '<div class="dash-lists">' +
+          '<div class="dash-card"><h3>Latest Messages</h3>' + (d.recent_messages.length ? d.recent_messages.map((m) =>
+            '<div class="msg"><b>' + esc(m.name) + '</b> (' + esc(m.phone || '') + ' ' + esc(m.email || '') + ')<br>' + esc(m.message) + '</div>').join('') : '<p>No messages yet.</p>') + '</div>' +
+          '<div class="dash-card"><h3>Upcoming Events</h3>' + (d.upcoming_events.length ? d.upcoming_events.map((e) =>
+            '<div class="msg"><b>' + esc(e.title) + '</b> — ' + esc(e.event_date || '') + '</div>').join('') : '<p>No upcoming events yet. Add one from the Events tab.</p>') + '</div>' +
+        '</div>';
       return;
     }
     if (tab === 'content') {
@@ -521,7 +548,7 @@ async function loadTab() {
     html += '<div id="editor"></div>';
     if (!rows.length) html += '<p>No rows yet.</p>';
     else {
-      html += '<table><thead><tr>' + fields.map((f) => '<th>' + f[1] + '</th>').join('') + '<th>Actions</th></tr></thead><tbody>' +
+      html += '<div class="table-wrap"><table><thead><tr>' + fields.map((f) => '<th>' + f[1] + '</th>').join('') + '<th>Actions</th></tr></thead><tbody>' +
         rows.map((r) => '<tr>' + fields.map(([k, , type]) => {
           const v = r[k];
           if (type === 'photo' && v) return '<td><img class="thumb" src="' + esc(v) + '" alt=""></td>';
@@ -531,7 +558,7 @@ async function loadTab() {
         (isMessages
           ? '<button type="button" class="btn danger" data-del="' + r.id + '">Delete</button>'
           : '<button type="button" class="btn blue" data-edit="' + r.id + '">Edit</button> <button type="button" class="btn danger" data-del="' + r.id + '">Delete</button>') +
-        '</td></tr>').join('') + '</tbody></table>';
+        '</td></tr>').join('') + '</tbody></table></div>';
     }
     el.innerHTML = html;
     const addBtn = $('#addBtn');
