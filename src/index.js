@@ -172,6 +172,7 @@ async function handleApi(request, env) {
     // under key 'notify_token' (set via the Admin API, never in code).
     // GET /api/notify-feed?token=TOKEN -> {ok, messages:[...notified=0]}
     // POST /api/notify-mark {token, ids:[...]} -> {ok, marked}
+    // POST /api/gallery-sync {token, photos:[{id, name}]} (Drive gallery)
     async function getNotifyToken() {
       const row = await env.DB.prepare(
         "SELECT value FROM site_content WHERE key = 'notify_token'"
@@ -217,6 +218,71 @@ async function handleApi(request, env) {
         `UPDATE contact_messages SET notified = 1 WHERE id IN (${placeholders})`
       ).bind(...ids).run();
       return json({ ok: true, marked: (r.meta && r.meta.changes) || 0 });
+    }
+
+    // ------------------------------------- gallery sync (Drive folder)
+    // Token-gated sync for the Muse scheduled job that lists the public
+    // Google Drive "Gallery Photos" folder every 15 minutes and pushes the
+    // photo list here, so the website Gallery updates automatically.
+    // POST /api/gallery-sync {token, photos:[{id, name}, ...]}
+    //   -> {ok, total, added, removed}
+    // Drive-sourced rows are marked by image_url
+    // https://drive.google.com/thumbnail?id=<drive_id>&sz=w1200 and
+    // kind='event'. Admin-uploaded rows (data URLs / other links) are
+    // never touched.
+    if (method === 'POST' && parts[0] === 'gallery-sync' && parts.length === 1) {
+      const b = await readJson(request);
+      const configured = await getNotifyToken();
+      if (!configured) return json({ ok: false, error: 'notify token not configured' }, 503);
+      if (!tokensEqual(String(b.token || ''), configured)) return json({ ok: false, error: 'Invalid notify token.' }, 401);
+      if (!Array.isArray(b.photos)) return json({ ok: false, error: 'photos must be an array.' }, 400);
+      if (b.photos.length > 500) return json({ ok: false, error: 'Too many photos (max 500).' }, 400);
+      const DRIVE_PREFIX = 'https://drive.google.com/thumbnail?id=';
+      const driveUrl = (id) => `${DRIVE_PREFIX}${id}&sz=w1200`;
+      const captionOf = (name) => {
+        const base = String(name || '').replace(/\.[^.]+$/, '').trim();
+        return base || 'Gallery Photo';
+      };
+      // Valid, de-duplicated photos from the request (invalid ids skipped).
+      const wanted = new Map();
+      for (const p of b.photos) {
+        const id = p && typeof p.id === 'string' ? p.id : '';
+        if (!/^[A-Za-z0-9_-]+$/.test(id)) continue;
+        wanted.set(id, captionOf(p.name));
+      }
+      // Existing drive-sourced rows, keyed by drive id.
+      const existingRows = await env.DB.prepare(
+        "SELECT id, caption, image_url FROM gallery_items WHERE image_url LIKE 'https://drive.google.com/thumbnail?id=%'"
+      ).all();
+      const existing = new Map();
+      for (const row of existingRows.results || []) {
+        const m = String(row.image_url || '').match(/^https:\/\/drive\.google\.com\/thumbnail\?id=([A-Za-z0-9_-]+)/);
+        if (m) existing.set(m[1], row);
+      }
+      let added = 0;
+      let removed = 0;
+      // Remove drive rows whose photo left the folder.
+      for (const [driveId, row] of existing) {
+        if (!wanted.has(driveId)) {
+          await env.DB.prepare('DELETE FROM gallery_items WHERE id = ?').bind(row.id).run();
+          removed++;
+        }
+      }
+      // Insert new photos; refresh caption if the file was renamed.
+      for (const [driveId, caption] of wanted) {
+        const row = existing.get(driveId);
+        if (!row) {
+          await env.DB.prepare(
+            "INSERT INTO gallery_items (caption, kind, image_url) VALUES (?, 'event', ?)"
+          ).bind(caption, driveUrl(driveId)).run();
+          added++;
+        } else if (row.caption !== caption) {
+          await env.DB.prepare(
+            'UPDATE gallery_items SET caption = ? WHERE id = ?'
+          ).bind(caption, row.id).run();
+        }
+      }
+      return json({ ok: true, total: wanted.size, added, removed });
     }
 
     // ----------------------------------------------------------- admin login
