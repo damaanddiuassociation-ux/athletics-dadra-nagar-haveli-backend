@@ -12,9 +12,9 @@ const TABLES = {
   hero_slides: ['caption_en', 'caption_hi', 'image_url', 'cls', 'sort_order'],
   committee_members: ['name', 'role', 'note', 'photo_url', 'sort_order'],
   district_associations: ['name', 'detail', 'sort_order'],
-  election_entries: ['title_en', 'title_hi', 'body_en', 'body_hi', 'file_url', 'sort_order'],
-  documents: ['title', 'date', 'body', 'file_url', 'sort_order'],
-  circulars: ['title', 'date', 'body', 'file_url', 'sort_order'],
+  election_entries: ['title_en', 'title_hi', 'body_en', 'body_hi', 'file_url', 'visible', 'sort_order'],
+  documents: ['title', 'date', 'body', 'file_url', 'visible', 'sort_order'],
+  circulars: ['title', 'date', 'body', 'file_url', 'visible', 'sort_order'],
   events: ['title', 'category', 'event_date', 'description', 'sort_order'],
   results: ['title', 'event_date', 'description', 'sort_order'],
   athletes: ['name', 'event', 'detail', 'photo_url', 'sort_order'],
@@ -24,6 +24,10 @@ const TABLES = {
 };
 
 const LIST_TABLES = Object.keys(TABLES);
+
+// Tables with an Admin eye Hide/Show toggle: rows with visible = 0 are
+// excluded from the public site but still listed in Admin.
+const VISIBLE_TABLES = ['election_entries', 'documents', 'circulars'];
 
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -101,6 +105,18 @@ async function handleApi(request, env) {
 
   if (!env.DB) return json({ ok: false, error: 'Database not connected (D1 binding DB missing).' }, 500);
 
+  // Self-heal: visible (eye Hide/Show) columns predate migration 0005 on
+  // the live D1. If a column already exists its ALTER errors and is ignored.
+  async function ensureVisibleColumns() {
+    for (const t of VISIBLE_TABLES) {
+      try {
+        await env.DB.prepare(
+          `ALTER TABLE ${t} ADD COLUMN visible INTEGER NOT NULL DEFAULT 1`
+        ).run();
+      } catch (e) { /* column already exists */ }
+    }
+  }
+
   try {
     // ------------------------------------------------------------ public GET
     if (method === 'GET' && parts[0] === 'content' && parts.length === 1) {
@@ -120,6 +136,7 @@ async function handleApi(request, env) {
           "ALTER TABLE election_entries ADD COLUMN file_url TEXT DEFAULT ''"
         ).run();
       } catch (e) { /* column already exists */ }
+      await ensureVisibleColumns();
       const tableKey = {
         hero_slides: 'slides', committee_members: 'committee',
         district_associations: 'districts', election_entries: 'elections',
@@ -129,7 +146,9 @@ async function handleApi(request, env) {
       };
       for (const [t, key] of Object.entries(tableKey)) {
         const order = t === 'gallery_items' ? 'id DESC' : 'sort_order ASC, id ASC';
-        const rows = await env.DB.prepare(`SELECT * FROM ${t} ORDER BY ${order}`).all();
+        // Eye-hidden rows (visible = 0) never reach the public site.
+        const where = VISIBLE_TABLES.includes(t) ? 'WHERE visible IS NULL OR visible <> 0 ' : '';
+        const rows = await env.DB.prepare(`SELECT * FROM ${t} ${where}ORDER BY ${order}`).all();
         out[key] = rows.results || [];
       }
       return json(out);
@@ -250,6 +269,8 @@ async function handleApi(request, env) {
       if (method === 'GET' && parts[1] === 'list') {
         const table = url.searchParams.get('table');
         if (!LIST_TABLES.includes(table)) return json({ ok: false, error: 'Unknown table.' }, 400);
+        // Admin sees every row, hidden ones included (with visible value).
+        if (VISIBLE_TABLES.includes(table)) await ensureVisibleColumns();
         const order = table === 'gallery_items' || table === 'contact_messages' ? 'id DESC' : 'sort_order ASC, id ASC';
         const rows = await env.DB.prepare(`SELECT * FROM ${table} ORDER BY ${order} LIMIT 500`).all();
         return json({ ok: true, rows: rows.results || [] });
@@ -260,6 +281,7 @@ async function handleApi(request, env) {
         const table = b.table;
         if (!LIST_TABLES.includes(table)) return json({ ok: false, error: 'Unknown table.' }, 400);
         if (table === 'contact_messages') return json({ ok: false, error: 'Messages are read-only.' }, 400);
+        if (VISIBLE_TABLES.includes(table)) await ensureVisibleColumns();
         if (table === 'election_entries') {
           // Self-heal file_url column (see /api/content) so an Admin save
           // works even before the public site has been fetched once.

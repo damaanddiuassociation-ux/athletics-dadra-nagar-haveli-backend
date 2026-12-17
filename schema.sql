@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS election_entries (
   body_en     TEXT NOT NULL DEFAULT '',
   body_hi     TEXT NOT NULL DEFAULT '',
   file_url    TEXT DEFAULT '',
+  visible     INTEGER NOT NULL DEFAULT 1,
   sort_order  INTEGER NOT NULL DEFAULT 0
 );
 
@@ -65,6 +66,7 @@ CREATE TABLE IF NOT EXISTS documents (
   date        TEXT NOT NULL DEFAULT '',
   body        TEXT NOT NULL DEFAULT '',
   file_url    TEXT NOT NULL DEFAULT '',
+  visible     INTEGER NOT NULL DEFAULT 1,
   sort_order  INTEGER NOT NULL DEFAULT 0
 );
 
@@ -74,6 +76,7 @@ CREATE TABLE IF NOT EXISTS circulars (
   date        TEXT NOT NULL DEFAULT '',
   body        TEXT NOT NULL DEFAULT '',
   file_url    TEXT NOT NULL DEFAULT '',
+  visible     INTEGER NOT NULL DEFAULT 1,
   sort_order  INTEGER NOT NULL DEFAULT 0
 );
 

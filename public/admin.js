@@ -557,13 +557,18 @@ async function loadTab() {
     const d = await api('/api/admin/list?table=' + encodeURIComponent(tab));
     const rows = d.rows || [];
     const isMessages = tab === 'contact_messages';
+    // Elections/Documents/Circulars get an eye Hide/Show toggle per row.
+    const eyeTables = ['election_entries', 'documents', 'circulars'];
+    const hasEye = eyeTables.includes(tab);
     let html = '<h2>' + (TABS.find((t) => t[0] === tab) || [tab, tab])[1] + '</h2>';
     if (!isMessages) html += '<button class="btn blue" type="button" id="addBtn">+ Add New</button>';
     html += '<div id="editor"></div>';
     if (!rows.length) html += '<p>No rows yet.</p>';
     else {
       html += '<div class="table-wrap"><table><thead><tr>' + fields.map((f) => '<th>' + f[1] + '</th>').join('') + '<th>Actions</th></tr></thead><tbody>' +
-        rows.map((r) => '<tr>' + fields.map(([k, , type]) => {
+        rows.map((r) => {
+          const hidden = hasEye && Number(r.visible) === 0;
+          return '<tr' + (hidden ? ' class="row-hidden"' : '') + '>' + fields.map(([k, , type]) => {
           const v = r[k];
           if (type === 'photo' && v) return '<td><img class="thumb" src="' + esc(v) + '" alt=""></td>';
           if (type === 'pdf' && v) return '<td><a href="' + esc(v) + '" target="_blank" rel="noopener">PDF</a></td>';
@@ -571,8 +576,12 @@ async function loadTab() {
         }).join('') + '<td class="row-actions">' +
         (isMessages
           ? '<button type="button" class="btn danger" data-del="' + r.id + '">Delete</button>'
-          : '<button type="button" class="btn blue" data-edit="' + r.id + '">Edit</button> <button type="button" class="btn danger" data-del="' + r.id + '">Delete</button>') +
-        '</td></tr>').join('') + '</tbody></table></div>';
+          : (hasEye
+              ? '<button type="button" class="btn eye" data-eye="' + r.id + '" title="' + (hidden ? 'Show karo' : 'Hide karo') + '">' + (hidden ? '🙈' : '👁️') + '</button> '
+              : '') +
+            '<button type="button" class="btn blue" data-edit="' + r.id + '">Edit</button> <button type="button" class="btn danger" data-del="' + r.id + '">Delete</button>') +
+        '</td></tr>';
+        }).join('') + '</tbody></table></div>';
     }
     el.innerHTML = html;
     const addBtn = $('#addBtn');
@@ -580,6 +589,25 @@ async function loadTab() {
     el.querySelectorAll('[data-edit]').forEach((b) => b.addEventListener('click', () => {
       const row = rows.find((r) => String(r.id) === b.dataset.edit);
       openEditor(tab, row || {});
+    }));
+    el.querySelectorAll('[data-eye]').forEach((b) => b.addEventListener('click', async () => {
+      const row = rows.find((r) => String(r.id) === b.dataset.eye);
+      if (!row) return;
+      const next = Number(row.visible) === 0 ? 1 : 0;
+      b.disabled = true;
+      try {
+        await api('/api/admin/save', { method: 'POST', body: JSON.stringify({ table: tab, row: { id: row.id, visible: next } }) });
+        row.visible = next;
+        const tr = b.closest('tr');
+        if (tr) tr.classList.toggle('row-hidden', next === 0);
+        b.textContent = next === 0 ? '🙈' : '👁️';
+        b.title = next === 0 ? 'Show karo' : 'Hide karo';
+        showOk(next === 0 ? 'Hide kar diya — website par nahi dikhega.' : 'Show kar diya — website par dikhega.');
+      } catch (err) {
+        showErr(err.message);
+      } finally {
+        b.disabled = false;
+      }
     }));
     el.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
       if (!confirm('Delete this row?')) return;

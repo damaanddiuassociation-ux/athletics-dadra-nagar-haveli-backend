@@ -82,6 +82,12 @@ th, td { border-bottom: 1px solid #e8edf3; padding: 9px 8px; text-align: left; v
 th { color: #64748b; font-size: 12px; text-transform: uppercase; letter-spacing: .5px; }
 .row-actions { white-space: nowrap; }
 .row-actions button { margin: 0 4px 4px 0; padding: 6px 11px; font-size: 13px; margin-top: 0; }
+.btn.eye { background: #eef2f6; border: 1px solid #d5dde8; font-size: 16px; line-height: 1; padding: 6px 10px; }
+.btn.eye:hover { background: #e2e8f0; }
+.btn.eye:disabled { opacity: .5; cursor: wait; }
+/* Eye-hidden rows: dimmed in Admin so it's clear they're off the website */
+tr.row-hidden td { opacity: .45; }
+tr.row-hidden td.row-actions { opacity: 1; }
 .editor { background: #f8fafc; border: 1px solid #e8edf3; border-radius: 16px; padding: 18px; margin: 14px 0; }
 .editor h3 { margin-top: 0; }
 .thumb { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; display: block; }
