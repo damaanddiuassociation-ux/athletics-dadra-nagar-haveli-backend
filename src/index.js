@@ -12,7 +12,7 @@ const TABLES = {
   hero_slides: ['caption_en', 'caption_hi', 'image_url', 'cls', 'sort_order'],
   committee_members: ['name', 'role', 'note', 'photo_url', 'sort_order'],
   district_associations: ['name', 'detail', 'sort_order'],
-  election_entries: ['title_en', 'title_hi', 'body_en', 'body_hi', 'sort_order'],
+  election_entries: ['title_en', 'title_hi', 'body_en', 'body_hi', 'file_url', 'sort_order'],
   documents: ['title', 'date', 'body', 'file_url', 'sort_order'],
   circulars: ['title', 'date', 'body', 'file_url', 'sort_order'],
   events: ['title', 'category', 'event_date', 'description', 'sort_order'],
@@ -112,6 +112,14 @@ async function handleApi(request, env) {
         settings[r.key] = r.value;
       }
       const out = { ok: true, settings };
+      // Self-heal: election_entries.file_url (PDF link) predates migration
+      // 0004 on the live D1. If the column already exists this errors and
+      // is ignored.
+      try {
+        await env.DB.prepare(
+          "ALTER TABLE election_entries ADD COLUMN file_url TEXT DEFAULT ''"
+        ).run();
+      } catch (e) { /* column already exists */ }
       const tableKey = {
         hero_slides: 'slides', committee_members: 'committee',
         district_associations: 'districts', election_entries: 'elections',
@@ -252,6 +260,15 @@ async function handleApi(request, env) {
         const table = b.table;
         if (!LIST_TABLES.includes(table)) return json({ ok: false, error: 'Unknown table.' }, 400);
         if (table === 'contact_messages') return json({ ok: false, error: 'Messages are read-only.' }, 400);
+        if (table === 'election_entries') {
+          // Self-heal file_url column (see /api/content) so an Admin save
+          // works even before the public site has been fetched once.
+          try {
+            await env.DB.prepare(
+              "ALTER TABLE election_entries ADD COLUMN file_url TEXT DEFAULT ''"
+            ).run();
+          } catch (e) { /* column already exists */ }
+        }
         const cols = TABLES[table].filter((c) => b.row && b.row[c] !== undefined);
         if (!cols.length) return json({ ok: false, error: 'Nothing to save.' }, 400);
         if (b.row.id) {

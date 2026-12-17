@@ -1,0 +1,11 @@
+-- ATHLETICS ASSOCIATION OF DADRA AND NAGAR HAVELI AND DAMAN AND DIU
+-- Migration 0004: add file_url (PDF link, e.g. a Google Drive link pasted
+-- in the Admin Panel) to election_entries, so an Elections entry can carry
+-- a PDF the same way Documents and Circulars already do.
+-- Run ONCE on the live D1 database (wrangler d1 migrations apply tracks
+-- applied migrations, so it will not re-run; do not run this file a second
+-- time by hand in the D1 console or the ALTER will fail because the column
+-- already exists). Note: the Worker also self-heals this column on
+-- GET /api/content and on Admin save, so the live site works even before
+-- this migration is run by hand.
+ALTER TABLE election_entries ADD COLUMN file_url TEXT DEFAULT '';

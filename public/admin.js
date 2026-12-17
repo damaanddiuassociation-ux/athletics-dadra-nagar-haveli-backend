@@ -22,9 +22,9 @@ const FIELDS = {
   hero_slides: [['caption_en', 'Caption (English)', 'text'], ['caption_hi', 'Caption (Hindi)', 'text'], ['image_url', 'Photo', 'photo'], ['cls', 'Style', 'select:hero-1,hero-2,hero-3'], ['sort_order', 'Order', 'text']],
   committee_members: [['name', 'Name', 'text'], ['role', 'Post', 'text'], ['note', 'Details', 'textarea'], ['photo_url', 'Photo', 'photo'], ['sort_order', 'Order', 'text']],
   district_associations: [['name', 'District Association Name', 'text'], ['detail', 'Details', 'textarea'], ['sort_order', 'Order', 'text']],
-  election_entries: [['title_en', 'Title (English)', 'text'], ['title_hi', 'Title (Hindi)', 'text'], ['body_en', 'Details (English)', 'textarea'], ['body_hi', 'Details (Hindi)', 'textarea'], ['sort_order', 'Order', 'text']],
-  documents: [['title', 'Title', 'text'], ['date', 'Date', 'date'], ['body', 'Details', 'textarea'], ['file_url', 'PDF file', 'pdf']],
-  circulars: [['title', 'Title', 'text'], ['date', 'Date', 'date'], ['body', 'Details', 'textarea'], ['file_url', 'PDF file', 'pdf']],
+  election_entries: [['title_en', 'Title (English)', 'text'], ['title_hi', 'Title (Hindi)', 'text'], ['body_en', 'Details (English)', 'textarea'], ['body_hi', 'Details (Hindi)', 'textarea'], ['file_url', 'PDF Link / Upload', 'pdf'], ['sort_order', 'Order', 'text']],
+  documents: [['title', 'Title', 'text'], ['date', 'Date', 'date'], ['body', 'Details', 'textarea'], ['file_url', 'PDF Link / Upload', 'pdf']],
+  circulars: [['title', 'Title', 'text'], ['date', 'Date', 'date'], ['body', 'Details', 'textarea'], ['file_url', 'PDF Link / Upload', 'pdf']],
   events: [['title', 'Event Title', 'text'], ['category', 'Category', 'select:upcoming,state,national'], ['event_date', 'Date', 'date'], ['description', 'Description', 'textarea'], ['sort_order', 'Order', 'text']],
   results: [['title', 'Result Title', 'text'], ['event_date', 'Date', 'date'], ['description', 'Result Details', 'textarea'], ['sort_order', 'Order', 'text']],
   athletes: [['name', 'Athlete Name', 'text'], ['event', 'Event / Sport', 'text'], ['detail', 'Details', 'textarea'], ['photo_url', 'Photo', 'photo'], ['sort_order', 'Order', 'text']],
@@ -187,10 +187,15 @@ function fieldInput([key, label, type], value) {
         '<p class="ptools-final" data-final hidden></p>' +
       '</div>';
   } else if (type === 'pdf') {
+    const isDataUrl = value && String(value).startsWith('data:');
     input = (value ? '<p><a href="' + v + '" target="_blank" rel="noopener">Current PDF</a></p>' : '') +
+      '<label>PDF Link (Google Drive link paste karo — upload ki jagah)</label>' +
+      '<input type="text" data-pdf-link-for="' + key + '" value="' + (isDataUrl ? '' : v) + '" placeholder="https://drive.google.com/file/d/...">' +
+      '<small>PDF ko Google Drive par daal kar uska link yahan paste karo, phir Save dabao. Website par PDF khul jayega.</small>' +
+      '<label>Ya PDF file upload karo</label>' +
       '<input type="file" accept="application/pdf" data-pdf-for="' + key + '">' +
       '<input name="' + key + '" type="hidden" value="' + v + '">' +
-      '<small>PDF (under 1 MB). Leave empty to keep the current file.</small>';
+      '<small>PDF (under 1 MB). Link aur file dono khaali chhode to purana PDF hi rahega.</small>';
   } else input = '<input name="' + key + '" value="' + v + '">';
   return '<label>' + label + '</label>' + input;
 }
@@ -455,13 +460,22 @@ function bindUploads(form, table) {
       r.readAsDataURL(f);
     });
   });
+  form.querySelectorAll('[data-pdf-link-for]').forEach((inp) => {
+    inp.addEventListener('input', () => {
+      form.querySelector('[name="' + inp.dataset.pdfLinkFor + '"]').value = inp.value.trim();
+    });
+  });
   form.querySelectorAll('[data-pdf-for]').forEach((inp) => {
     inp.addEventListener('change', () => {
       const f = inp.files[0];
       if (!f) return;
       if (f.size > 1000000) { alert('PDF is too large — use one under 1 MB.'); inp.value = ''; return; }
       const r = new FileReader();
-      r.onload = () => { form.querySelector('[name="' + inp.dataset.pdfFor + '"]').value = r.result; };
+      r.onload = () => {
+        form.querySelector('[name="' + inp.dataset.pdfFor + '"]').value = r.result;
+        const linkInp = form.querySelector('[data-pdf-link-for="' + inp.dataset.pdfFor + '"]');
+        if (linkInp) linkInp.value = '';
+      };
       r.readAsDataURL(f);
     });
   });
@@ -594,9 +608,14 @@ function openEditor(table, row) {
     e.preventDefault();
     const r = Object.fromEntries(new FormData(form).entries());
     if (r.id) r.id = Number(r.id);
-    // PDF data URLs go through the upload-doc endpoint (documents/circulars)
+    // Newly uploaded PDF files (data URLs) for documents/circulars go
+    // through the upload-doc endpoint. A pasted Drive/other link, an
+    // unchanged existing PDF, and Elections PDFs save normally via
+    // /api/admin/save with file_url as-is.
     const pdfField = fields.find((f) => f[2] === 'pdf');
-    if (pdfField && r[pdfField[0]] && String(r[pdfField[0]]).startsWith('data:application/pdf')) {
+    if (pdfField && (table === 'documents' || table === 'circulars') &&
+        r[pdfField[0]] && String(r[pdfField[0]]).startsWith('data:application/pdf') &&
+        String(r[pdfField[0]]) !== String(row[pdfField[0]] || '')) {
       const up = await api('/api/admin/upload-doc', { method: 'POST', body: JSON.stringify({ table, title: r.title || 'Document', date: r.date || '', body: r.body || '', file_data: r[pdfField[0]] }) });
       showOk('PDF uploaded.');
       loadTab();

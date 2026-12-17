@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS election_entries (
   title_hi    TEXT NOT NULL DEFAULT '',
   body_en     TEXT NOT NULL DEFAULT '',
   body_hi     TEXT NOT NULL DEFAULT '',
+  file_url    TEXT DEFAULT '',
   sort_order  INTEGER NOT NULL DEFAULT 0
 );
 
