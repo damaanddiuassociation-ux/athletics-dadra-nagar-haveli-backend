@@ -8,6 +8,60 @@ let token = localStorage.getItem('aa_admin_token') || '';
 let tab = 'dashboard';
 let editing = null; // {table, row}
 
+// Auto-logout: 2 minute inactivity / away = logout; panel activity timer reset karti hai.
+const IDLE_LIMIT = 120000;
+const IDLE_MSG = '2 minute kuch nahi kiya — suraksha ke liye logout ho gaya. Dobara login karo.';
+const LAST_ACTIVE_KEY = 'dadraathletics_admin_last_active';
+let idleTimer = null;
+let lastActiveAt = Number(localStorage.getItem(LAST_ACTIVE_KEY)) || 0;
+let lastActiveWrite = 0;
+function writeLastActive(force) {
+  if (!token) return;
+  const now = Date.now();
+  lastActiveAt = now;
+  if (force || now - lastActiveWrite >= 5000) {
+    try { localStorage.setItem(LAST_ACTIVE_KEY, String(now)); } catch (e) {}
+    lastActiveWrite = now;
+  }
+}
+function stopIdleTimer() { if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; } }
+function idleLogout() {
+  if (!token) return;
+  doLogout();
+  const err = $('#loginError');
+  if (err) { err.hidden = false; err.textContent = IDLE_MSG; }
+}
+function scheduleIdleLogout() {
+  stopIdleTimer();
+  if (!token) return;
+  const remaining = IDLE_LIMIT - (Date.now() - lastActiveAt);
+  if (remaining <= 0) { idleLogout(); return; }
+  idleTimer = setTimeout(() => {
+    if (Date.now() - lastActiveAt >= IDLE_LIMIT) idleLogout(); else scheduleIdleLogout();
+  }, remaining);
+}
+function markActivity() {
+  if (!token || document.hidden) return;
+  writeLastActive(false);
+  scheduleIdleLogout();
+}
+function checkIdleOnReturn() {
+  if (!token) return false;
+  const stored = Number(localStorage.getItem(LAST_ACTIVE_KEY)) || 0;
+  if (stored > lastActiveAt) lastActiveAt = stored;
+  if (!lastActiveAt || Date.now() - lastActiveAt >= IDLE_LIMIT) { idleLogout(); return true; }
+  scheduleIdleLogout();
+  return false;
+}
+['pointerdown', 'touchstart', 'keydown', 'input', 'click'].forEach((ev) =>
+  document.addEventListener(ev, markActivity, { passive: true }));
+document.addEventListener('visibilitychange', () => {
+  if (!token) return;
+  if (document.hidden) writeLastActive(true); else checkIdleOnReturn();
+});
+window.addEventListener('pagehide', () => { if (token) writeLastActive(true); });
+window.addEventListener('pageshow', () => { if (token) checkIdleOnReturn(); });
+
 const TABS = [
   ['dashboard', 'Dashboard'], ['content', 'Edit Website'], ['committee_members', 'Committee'],
   ['events', 'Events'], ['news_items', 'News'], ['results', 'Results'], ['athletes', 'Athletes'],
@@ -657,14 +711,18 @@ function openEditor(table, row) {
 }
 
 function showAdmin() {
+  scheduleIdleLogout();
   $('#loginView').hidden = true;
   $('#adminView').hidden = false;
   renderTabs();
   loadTab();
 }
 function doLogout() {
+  stopIdleTimer();
   token = '';
   localStorage.removeItem('aa_admin_token');
+  try { localStorage.removeItem(LAST_ACTIVE_KEY); } catch (e) {}
+  if ($('#password')) $('#password').value = '';
   $('#adminView').hidden = true;
   $('#loginView').hidden = false;
 }
@@ -682,11 +740,12 @@ document.addEventListener('DOMContentLoaded', () => {
       const d = await api('/api/admin/login', { method: 'POST', body: JSON.stringify({ password: $('#password').value }) });
       token = d.token;
       localStorage.setItem('aa_admin_token', token);
+      writeLastActive(true);
       showAdmin();
     } catch (ex) {
       err.hidden = false;
       err.textContent = ex.message;
     }
   });
-  if (token) showAdmin();
+  if (token && !checkIdleOnReturn()) showAdmin();
 });
